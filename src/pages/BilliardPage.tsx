@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/lib/toast';
 import { formatMoney, formatDuration, formatDateTime } from '@/lib/format';
+import { roundTotal, DEFAULT_ROUNDING, type RoundingSettings } from '@/lib/rounding';
 import type { BilliardTable, BilliardSession } from '@/types/db';
 import { Modal, ConfirmDialog } from '@/components/Modal';
 import { LoadingState, EmptyState } from '@/components/States';
@@ -38,11 +39,13 @@ export function BilliardPage() {
 
   // Finish session state
   const [finishTarget, setFinishTarget] = useState<ActiveSession | null>(null);
+  const [finishFrozenCost, setFinishFrozenCost] = useState(0);
   const [finishPayMethod, setFinishPayMethod] = useState<PayMethod>('cash');
   const [finishCash, setFinishCash] = useState('0');
   const [finishCredit, setFinishCredit] = useState('0');
   const [finishNote, setFinishNote] = useState('');
   const [finishing, setFinishing] = useState(false);
+  const [roundingSettings, setRoundingSettings] = useState<RoundingSettings>(DEFAULT_ROUNDING);
 
   // Live timer tick
   const [, setNow] = useState(Date.now());
@@ -53,7 +56,7 @@ export function BilliardPage() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [tRes, sRes, eRes] = await Promise.all([
+    const [tRes, sRes, eRes, setRes] = await Promise.all([
       supabase.from('billiard_tables').select('*').order('name'),
       supabase
         .from('billiard_sessions')
@@ -66,10 +69,12 @@ export function BilliardPage() {
         .in('status', ['ended', 'cancelled'])
         .order('end_time', { ascending: false })
         .range(0, 9),
+      supabase.from('settings').select('rounding_enabled, rounding_increment, rounding_mode').maybeSingle(),
     ]);
     setTables((tRes.data as BilliardTable[]) ?? []);
     setActiveSessions((sRes.data as ActiveSession[]) ?? []);
     setEndedSessions((eRes.data as ActiveSession[]) ?? []);
+    if (setRes.data) setRoundingSettings(setRes.data as RoundingSettings);
     setLoading(false);
   }, []);
 
@@ -172,69 +177,50 @@ export function BilliardPage() {
   function openFinish(session: ActiveSession) {
     setFinishTarget(session);
     const cost = getCost(session);
+    setFinishFrozenCost(cost);
+    const payable = roundTotal(cost, roundingSettings);
     setFinishPayMethod('cash');
-    setFinishCash(String(cost));
+    setFinishCash(String(payable));
     setFinishCredit('0');
     setFinishNote('');
   }
 
-  // Auto-update payment amounts when finish target changes or time passes
-  useEffect(() => {
-    if (!finishTarget) return;
-    const cost = getCost(finishTarget);
-    if (finishPayMethod === 'cash') {
-      setFinishCash(String(cost));
-      setFinishCredit('0');
-    } else if (finishPayMethod === 'credit') {
-      setFinishCash('0');
-      setFinishCredit(String(cost));
-    } else {
-      const currentCash = parseInt(finishCash, 10) || 0;
-      if (currentCash > 0 && currentCash < cost) {
-        setFinishCredit(String(cost - currentCash));
-      } else {
-        setFinishCash(String(Math.ceil(cost / 2)));
-        setFinishCredit(String(cost - Math.ceil(cost / 2)));
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [finishTarget, finishPayMethod]);
-
   function setFinishPay(method: PayMethod) {
     setFinishPayMethod(method);
-    const cost = finishTarget ? getCost(finishTarget) : 0;
+    const payable = roundTotal(finishFrozenCost, roundingSettings);
     if (method === 'cash') {
-      setFinishCash(String(cost));
+      setFinishCash(String(payable));
       setFinishCredit('0');
     } else if (method === 'credit') {
       setFinishCash('0');
-      setFinishCredit(String(cost));
+      setFinishCredit(String(payable));
     } else {
-      setFinishCash(String(Math.ceil(cost / 2)));
-      setFinishCredit(String(cost - Math.ceil(cost / 2)));
+      setFinishCash(String(Math.ceil(payable / 2)));
+      setFinishCredit(String(payable - Math.ceil(payable / 2)));
     }
   }
 
-  const finishCost = finishTarget ? getCost(finishTarget) : 0;
+  const finishPayable = roundTotal(finishFrozenCost, roundingSettings);
   const finishCashVal = parseInt(finishCash, 10) || 0;
   const finishCreditVal = parseInt(finishCredit, 10) || 0;
-  const finishPaymentValid = finishCashVal + finishCreditVal === finishCost && finishCost > 0;
   const finishHasCustomer = !!finishTarget?.customer_id;
   const finishCanCredit = finishHasCustomer;
+  const canEndSession = finishPayable > 0 && finishCashVal + finishCreditVal === finishPayable;
 
   async function confirmFinishSession() {
     if (!finishTarget) return;
-    if (!finishPaymentValid) {
+    if (!canEndSession) {
       toast(t('common.required'), 'error');
       return;
     }
     setFinishing(true);
     const { error } = await supabase.rpc('finish_session', {
       p_session_id: finishTarget.id,
-      p_total_cost: finishCost,
+      p_total_cost: finishFrozenCost,
       p_cash_amount: finishCashVal,
       p_credit_amount: finishCreditVal,
       p_note: finishNote || null,
+      p_payable_total: finishPayable,
     });
     setFinishing(false);
     if (error) {
@@ -530,7 +516,7 @@ export function BilliardPage() {
                 </div>
                 <div className="flex justify-between border-t border-slate-200 pt-2 dark:border-slate-700">
                   <span className="font-medium text-slate-700 dark:text-slate-200">{t('bill.totalAmount')}</span>
-                  <span className="font-mono text-lg font-bold text-emerald-600 dark:text-emerald-400">{formatMoney(finishCost)}</span>
+                  <span className="font-mono text-lg font-bold text-emerald-600 dark:text-emerald-400">{formatMoney(finishPayable)}</span>
                 </div>
               </div>
             </div>
@@ -592,7 +578,7 @@ export function BilliardPage() {
                     onChange={(e) => {
                       setFinishCash(e.target.value);
                       const c = parseInt(e.target.value, 10) || 0;
-                      setFinishCredit(String(finishCost - c));
+                      setFinishCredit(String(finishPayable - c));
                     }}
                   />
                 </div>
@@ -609,8 +595,8 @@ export function BilliardPage() {
                 <p className="text-slate-500">{t('sale.cash')}: <span className="font-mono font-medium text-emerald-600">{formatMoney(finishCashVal)}</span></p>
                 <p className="text-slate-500">{t('sale.credit')}: <span className="font-mono font-medium text-amber-600">{formatMoney(finishCreditVal)}</span></p>
               </div>
-              <span className={`text-xs font-medium ${finishPaymentValid ? 'text-emerald-600' : 'text-rose-500'}`}>
-                {finishPaymentValid ? '✓' : '✗'}
+              <span className={`text-xs font-medium ${canEndSession ? 'text-emerald-600' : 'text-rose-500'}`}>
+                {canEndSession ? '✓' : '✗'}
               </span>
             </div>
 
@@ -624,7 +610,7 @@ export function BilliardPage() {
               <button className="btn-secondary" onClick={() => setFinishTarget(null)}>
                 {t('common.cancel')}
               </button>
-              <button className="btn-primary" onClick={confirmFinishSession} disabled={finishing || !finishPaymentValid}>
+              <button className="btn-primary" onClick={confirmFinishSession} disabled={finishing || !canEndSession}>
                 <Check className="h-4 w-4" />
                 {t('bill.finish')}
               </button>

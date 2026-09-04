@@ -9,6 +9,9 @@ export type Settings = {
   low_stock_alerts: boolean;
   allow_negative_stock: boolean;
   theme: string;
+  rounding_enabled: boolean;
+  rounding_increment: number;
+  rounding_mode: 'nearest' | 'up' | 'down';
   created_at: string;
   updated_at: string;
 };
@@ -74,6 +77,7 @@ export type Sale = {
   total_amount: number;
   cash_amount: number;
   credit_amount: number;
+  rounding_adjustment: number;
   note: string | null;
   created_at: string;
 };
