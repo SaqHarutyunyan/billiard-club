@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import {
   Wallet,
   Banknote,
@@ -8,6 +8,12 @@ import {
   TrendingUp,
   AlertTriangle,
   CircleDot,
+  Receipt,
+  Clock,
+  Package,
+  FileText,
+  ArrowDownRight,
+  ArrowUpRight,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -26,69 +32,80 @@ import { supabase } from '@/lib/supabase';
 import { useI18n } from '@/lib/i18n';
 import { KpiCard, SectionCard } from '@/components/Card';
 import { LoadingState, EmptyState } from '@/components/States';
-import { formatMoney, formatNumber, formatDuration, startOfDay, endOfDay, startOfWeek, startOfMonth, startOfYear, formatDateTime } from '@/lib/format';
+import { formatMoney, formatNumber, formatDuration, formatDateTime } from '@/lib/format';
+import { DatePeriodSelector, type DatePeriod } from '@/components/DatePeriodSelector';
 
-type Range = 'today' | 'week' | 'month' | 'year';
+type ChartPoint = { label: string; sales: number };
 
 export function DashboardPage() {
   const { t } = useI18n();
-  const [range, setRange] = useState<Range>('today');
+  const [period, setPeriod] = useState<DatePeriod>(() => {
+    const now = new Date();
+    return {
+      type: 'today',
+      start: new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0),
+      end: new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999),
+      label: t('dash.filter.today'),
+    };
+  });
   const [loading, setLoading] = useState(true);
-  const [kpi, setKpi] = useState({ todaySales: 0, todayCash: 0, todayCredit: 0, outstandingDebt: 0, monthSales: 0, monthNet: 0 });
-  const [salesChart, setSalesChart] = useState<{ date: string; sales: number }[]>([]);
-  const [debtChart, setDebtChart] = useState<{ month: string; debt: number }[]>([]);
+  const [kpi, setKpi] = useState({
+    sales: 0,
+    cash: 0,
+    credit: 0,
+    outstandingDebt: 0,
+    net: 0,
+    transactions: 0,
+    sessions: 0,
+    productsSold: 0,
+    newDebt: 0,
+    payments: 0,
+    expenses: 0,
+  });
+  const [salesChart, setSalesChart] = useState<ChartPoint[]>([]);
+  const [debtChart, setDebtChart] = useState<{ label: string; debt: number }[]>([]);
   const [topProducts, setTopProducts] = useState<{ name: string; qty: number }[]>([]);
   const [topDebtors, setTopDebtors] = useState<{ full_name: string; debt: number; id: string }[]>([]);
   const [activeTables, setActiveTables] = useState<{ name: string; customer: string | null; duration: number }[]>([]);
   const [lowStock, setLowStock] = useState<{ name: string; stock: number; min_stock: number }[]>([]);
   const [recent, setRecent] = useState<{ id: string; type: string; amount: number; description: string | null; created_at: string }[]>([]);
 
-  useEffect(() => {
-    load();
-  }, [range]);
-
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
-    const now = new Date();
-    let from: Date;
-    switch (range) {
-      case 'today':
-        from = startOfDay(now);
-        break;
-      case 'week':
-        from = startOfWeek(now);
-        break;
-      case 'month':
-        from = startOfMonth(now);
-        break;
-      case 'year':
-        from = startOfYear(now);
-        break;
-    }
-    const fromIso = from.toISOString();
+    const fromIso = period.start.toISOString();
+    const toIso = period.end.toISOString();
+    const fromDateStr = period.start.toISOString().slice(0, 10);
+    const toDateStr = period.end.toISOString().slice(0, 10);
 
-    // KPIs (today is always today regardless of range filter for the top cards)
-    const todayStart = startOfDay(now).toISOString();
-    const todayEnd = endOfDay(now).toISOString();
-    const monthStart = startOfMonth(now).toISOString();
-
-    const [todaySalesRes, debtRes, monthSalesRes, monthExpRes, salesChartRes, debtChartRes, topProdRes, topDebtRes, activeRes, lowRes, recentRes] =
+    const [salesTxRes, debtRes, expensesRes, sessionsRes, productsSoldRes, newDebtRes, paymentsRes, topProdRes, topDebtRes, activeRes, lowRes, recentRes] =
       await Promise.all([
         supabase
           .from('transactions')
-          .select('amount, cash_amount, credit_amount')
+          .select('amount, cash_amount, credit_amount, created_at')
           .eq('type', 'sale')
-          .gte('created_at', todayStart)
-          .lte('created_at', todayEnd),
+          .gte('created_at', fromIso)
+          .lte('created_at', toIso),
         supabase.from('customers').select('debt'),
-        supabase.from('sales').select('total_amount').gte('created_at', monthStart),
-        supabase.from('expenses').select('amount').gte('expense_date', monthStart.slice(0, 10)),
+        supabase.from('expenses').select('amount').gte('expense_date', fromDateStr).lte('expense_date', toDateStr),
+        supabase.from('billiard_sessions').select('id').eq('status', 'ended').gte('end_time', fromIso).lte('end_time', toIso),
+        supabase
+          .from('sale_items')
+          .select('quantity')
+          .eq('kind', 'product')
+          .gte('created_at', fromIso)
+          .lte('created_at', toIso),
         supabase
           .from('transactions')
-          .select('amount, created_at')
-          .eq('type', 'sale')
-          .gte('created_at', new Date(Date.now() - 7 * 86400000).toISOString()),
-        supabase.from('customers').select('debt, created_at'),
+          .select('credit_amount')
+          .in('type', ['sale', 'manual_debt'])
+          .gte('created_at', fromIso)
+          .lte('created_at', toIso),
+        supabase
+          .from('transactions')
+          .select('amount')
+          .eq('type', 'payment')
+          .gte('created_at', fromIso)
+          .lte('created_at', toIso),
         supabase.from('products').select('name, qty_sold').order('qty_sold', { ascending: false }).limit(5),
         supabase.from('customers').select('id, full_name, debt').order('debt', { ascending: false }).limit(5),
         supabase
@@ -99,52 +116,58 @@ export function DashboardPage() {
         supabase
           .from('transactions')
           .select('id, type, amount, description, created_at')
+          .gte('created_at', fromIso)
+          .lte('created_at', toIso)
           .order('created_at', { ascending: false })
-          .range(0, 7),
+          .range(0, 9),
       ]);
 
-    const todaySales = (todaySalesRes.data ?? []).reduce((s, x) => s + (x.amount ?? 0), 0);
-    const todayCash = (todaySalesRes.data ?? []).reduce((s, x) => s + (x.cash_amount ?? 0), 0);
-    const todayCredit = (todaySalesRes.data ?? []).reduce((s, x) => s + (x.credit_amount ?? 0), 0);
+    const salesData = salesTxRes.data ?? [];
+    const periodSales = salesData.reduce((s, x) => s + (x.amount ?? 0), 0);
+    const periodCash = salesData.reduce((s, x) => s + (x.cash_amount ?? 0), 0);
+    const periodCredit = salesData.reduce((s, x) => s + (x.credit_amount ?? 0), 0);
     const totalDebt = (debtRes.data ?? []).reduce((s, c) => s + (c.debt ?? 0), 0);
-    const mSales = (monthSalesRes.data ?? []).reduce((s, x) => s + (x.total_amount ?? 0), 0);
-    const mExp = (monthExpRes.data ?? []).reduce((s, x) => s + (x.amount ?? 0), 0);
+    const periodExpenses = (expensesRes.data ?? []).reduce((s, x) => s + (x.amount ?? 0), 0);
+    const periodSessions = (sessionsRes.data ?? []).length;
+    const periodProductsSold = (productsSoldRes.data ?? []).reduce((s, x) => s + (x.quantity ?? 0), 0);
+    const periodNewDebt = (newDebtRes.data ?? []).reduce((s, x) => s + (x.credit_amount ?? 0), 0);
+    const periodPayments = (paymentsRes.data ?? []).reduce((s, x) => s + (x.amount ?? 0), 0);
+
     setKpi({
-      todaySales,
-      todayCash,
-      todayCredit,
+      sales: periodSales,
+      cash: periodCash,
+      credit: periodCredit,
       outstandingDebt: totalDebt,
-      monthSales: mSales,
-      monthNet: mSales - mExp,
+      net: periodSales - periodExpenses,
+      transactions: salesData.length,
+      sessions: periodSessions,
+      productsSold: periodProductsSold,
+      newDebt: periodNewDebt,
+      payments: periodPayments,
+      expenses: periodExpenses,
     });
 
-    // Sales chart (group by day)
-    const byDay: Record<string, number> = {};
-    (salesChartRes.data ?? []).forEach((x) => {
-      const d = new Date(x.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
-      byDay[d] = (byDay[d] ?? 0) + (x.amount ?? 0);
-    });
-    setSalesChart(Object.entries(byDay).map(([date, sales]) => ({ date, sales })));
+    // Build sales chart with adaptive aggregation
+    const chartData = buildSalesChart(salesData, period);
+    setSalesChart(chartData);
 
-    // Debt chart - approximate from customer creation (simplified): use current debt as latest
-    const months = [];
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      months.push({ month: d.toLocaleDateString('en-GB', { month: 'short' }), debt: 0 });
-    }
-    // Use transactions to compute cumulative debt per month
+    // Debt chart: cumulative debt over the last 6 months (always global, not period-filtered)
     const debtTxRes = await supabase
       .from('transactions')
       .select('credit_amount, amount, type, created_at')
       .in('type', ['sale', 'payment', 'manual_debt']);
-    let running = 0;
+    const now = new Date();
+    const months: { label: string; debt: number }[] = [];
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      months.push({ label: d.toLocaleDateString('en-GB', { month: 'short' }), debt: 0 });
+    }
     const monthMap: Record<string, number> = {};
     (debtTxRes.data ?? []).forEach((x) => {
       const d = new Date(x.created_at);
       const key = `${d.getFullYear()}-${d.getMonth()}`;
       monthMap[key] = (monthMap[key] ?? 0) + ((x.type === 'sale' || x.type === 'manual_debt') ? (x.credit_amount ?? 0) : -(x.amount ?? 0));
     });
-    // cumulative
     const sortedKeys = Object.keys(monthMap).sort();
     let cum = 0;
     const cumByMonth: Record<string, number> = {};
@@ -152,12 +175,13 @@ export function DashboardPage() {
       cum += monthMap[k];
       cumByMonth[k] = Math.max(cum, 0);
     });
-    const finalDebt = months.map((m, i) => {
-      const d = new Date(now.getFullYear(), now.getMonth() - (5 - i), 1);
-      const key = `${d.getFullYear()}-${d.getMonth()}`;
-      return { month: m.month, debt: cumByMonth[key] ?? 0 };
-    });
-    setDebtChart(finalDebt);
+    setDebtChart(
+      months.map((m, i) => {
+        const d = new Date(now.getFullYear(), now.getMonth() - (5 - i), 1);
+        const key = `${d.getFullYear()}-${d.getMonth()}`;
+        return { label: m.label, debt: cumByMonth[key] ?? 0 };
+      })
+    );
 
     setTopProducts((topProdRes.data ?? []).map((p) => ({ name: p.name, qty: p.qty_sold })).filter((p) => p.qty > 0));
     setTopDebtors((topDebtRes.data ?? []).filter((c) => c.debt > 0));
@@ -171,71 +195,73 @@ export function DashboardPage() {
     setLowStock((lowRes.data ?? []).filter((p) => p.stock <= p.min_stock));
     setRecent(recentRes.data ?? []);
     setLoading(false);
-  }
+  }, [period]);
 
-  const rangeTabs: { key: Range; label: string }[] = [
-    { key: 'today', label: t('dash.filter.today') },
-    { key: 'week', label: t('dash.filter.week') },
-    { key: 'month', label: t('dash.filter.month') },
-    { key: 'year', label: t('dash.filter.year') },
-  ];
+  useEffect(() => {
+    load();
+  }, [load]);
 
   if (loading) return <LoadingState />;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-4">
         <h1 className="page-title">{t('nav.dashboard')}</h1>
-        <div className="flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
-          {rangeTabs.map((r) => (
-            <button
-              key={r.key}
-              onClick={() => setRange(r.key)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                range === r.key ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white' : 'text-slate-500'
-              }`}
-            >
-              {r.label}
-            </button>
-          ))}
-        </div>
+        <DatePeriodSelector period={period} onChange={setPeriod} />
       </div>
 
       {/* KPI cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        <KpiCard label={t('dash.todaySales')} value={formatMoney(kpi.todaySales)} icon={Wallet} accent="blue" />
-        <KpiCard label={t('dash.todayCash')} value={formatMoney(kpi.todayCash)} icon={Banknote} accent="green" />
-        <KpiCard label={t('dash.todayCredit')} value={formatMoney(kpi.todayCredit)} icon={CreditCard} accent="amber" />    
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+        <KpiCard label={t('dash.periodSales')} value={formatMoney(kpi.sales)} icon={Wallet} accent="blue" />
+        <KpiCard label={t('dash.periodCash')} value={formatMoney(kpi.cash)} icon={Banknote} accent="green" />
+        <KpiCard label={t('dash.periodCredit')} value={formatMoney(kpi.credit)} icon={CreditCard} accent="amber" />
         <KpiCard label={t('dash.outstandingDebt')} value={formatMoney(kpi.outstandingDebt)} icon={TrendingDown} accent="red" />
-        <KpiCard label={t('dash.monthSales')} value={formatMoney(kpi.monthSales)} icon={CalendarDays} accent="blue" />
-        <KpiCard
-          label={t('dash.monthNet')}
-          value={formatMoney(kpi.monthNet)}
-          icon={TrendingUp}
-          accent={kpi.monthNet >= 0 ? 'green' : 'red'}
-        />
+        <KpiCard label={t('dash.periodNet')} value={formatMoney(kpi.net)} icon={TrendingUp} accent={kpi.net >= 0 ? 'green' : 'red'} />
+        <KpiCard label={t('dash.transactions')} value={formatNumber(kpi.transactions)} icon={Receipt} accent="blue" />
+      </div>
+
+      {/* Secondary KPI row */}
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+        <KpiCard label={t('dash.sessions')} value={formatNumber(kpi.sessions)} icon={Clock} accent="green" />
+        <KpiCard label={t('dash.productsSold')} value={formatNumber(kpi.productsSold)} icon={Package} accent="blue" />
+        <KpiCard label={t('dash.newDebt')} value={formatMoney(kpi.newDebt)} icon={ArrowDownRight} accent="amber" />
+        <KpiCard label={t('dash.payments')} value={formatMoney(kpi.payments)} icon={ArrowUpRight} accent="green" />
+        <KpiCard label={t('dash.expenses')} value={formatMoney(kpi.expenses)} icon={FileText} accent="red" />
       </div>
 
       {/* Charts */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <SectionCard title={t('dash.salesChart')}>
           <ResponsiveContainer width="100%" height={260}>
-            <AreaChart data={salesChart}>
-              <defs>
-                <linearGradient id="salesGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" className="dark:stroke-slate-700" />
-              <XAxis dataKey="date" tick={{ fontSize: 12 }} stroke="#94a3b8" />
-              <YAxis tick={{ fontSize: 12 }} stroke="#94a3b8" />
-              <Tooltip
-                contentStyle={{ borderRadius: 12, border: '1px solid #e2e8f0', fontSize: 13 }}
-                formatter={(v) => [formatMoney(Number(v ?? 0)), t('common.total')]}
-              />
-              <Area type="monotone" dataKey="sales" stroke="#10b981" strokeWidth={2} fill="url(#salesGrad)" />
-            </AreaChart>
+            {salesChart.length > 1 ? (
+              <AreaChart data={salesChart}>
+                <defs>
+                  <linearGradient id="salesGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
+                    <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" className="dark:stroke-slate-700" />
+                <XAxis dataKey="label" tick={{ fontSize: 12 }} stroke="#94a3b8" />
+                <YAxis tick={{ fontSize: 12 }} stroke="#94a3b8" />
+                <Tooltip
+                  contentStyle={{ borderRadius: 12, border: '1px solid #e2e8f0', fontSize: 13 }}
+                  formatter={(v) => [formatMoney(Number(v ?? 0)), t('common.total')]}
+                />
+                <Area type="monotone" dataKey="sales" stroke="#10b981" strokeWidth={2} fill="url(#salesGrad)" />
+              </AreaChart>
+            ) : (
+              <BarChart data={salesChart.length === 1 ? salesChart : [{ label: period.label, sales: 0 }]}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" className="dark:stroke-slate-700" />
+                <XAxis dataKey="label" tick={{ fontSize: 12 }} stroke="#94a3b8" />
+                <YAxis tick={{ fontSize: 12 }} stroke="#94a3b8" />
+                <Tooltip
+                  contentStyle={{ borderRadius: 12, border: '1px solid #e2e8f0', fontSize: 13 }}
+                  formatter={(v) => [formatMoney(Number(v ?? 0)), t('common.total')]}
+                />
+                <Bar dataKey="sales" fill="#10b981" radius={[8, 8, 0, 0]} />
+              </BarChart>
+            )}
           </ResponsiveContainer>
         </SectionCard>
 
@@ -243,7 +269,7 @@ export function DashboardPage() {
           <ResponsiveContainer width="100%" height={260}>
             <LineChart data={debtChart}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" className="dark:stroke-slate-700" />
-              <XAxis dataKey="month" tick={{ fontSize: 12 }} stroke="#94a3b8" />
+              <XAxis dataKey="label" tick={{ fontSize: 12 }} stroke="#94a3b8" />
               <YAxis tick={{ fontSize: 12 }} stroke="#94a3b8" />
               <Tooltip
                 contentStyle={{ borderRadius: 12, border: '1px solid #e2e8f0', fontSize: 13 }}
@@ -365,4 +391,67 @@ export function DashboardPage() {
       </div>
     </div>
   );
+}
+
+type SaleTx = { amount: number | null; created_at: string };
+
+function buildSalesChart(sales: SaleTx[], period: DatePeriod): ChartPoint[] {
+  const diffMs = period.end.getTime() - period.start.getTime();
+  const diffDays = diffMs / 86400000;
+
+  if (period.type === 'today' || diffDays <= 1) {
+    // Hourly aggregation
+    const buckets: Record<number, number> = {};
+    for (let h = 0; h < 24; h++) buckets[h] = 0;
+    sales.forEach((x) => {
+      const d = new Date(x.created_at);
+      buckets[d.getHours()] = (buckets[d.getHours()] ?? 0) + (x.amount ?? 0);
+    });
+    return Object.entries(buckets)
+      .filter(([, v]) => v > 0 || true)
+      .map(([h, v]) => ({ label: `${h.padStart(2, '0')}:00`, sales: v }));
+  }
+
+  if (period.type === 'week' || diffDays <= 31) {
+    // Daily aggregation
+    const buckets: Record<string, number> = {};
+    const cursor = new Date(period.start);
+    while (cursor <= period.end) {
+      const key = cursor.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+      buckets[key] = 0;
+      cursor.setDate(cursor.getDate() + 1);
+    }
+    sales.forEach((x) => {
+      const d = new Date(x.created_at);
+      const key = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+      buckets[key] = (buckets[key] ?? 0) + (x.amount ?? 0);
+    });
+    return Object.entries(buckets).map(([label, v]) => ({ label, sales: v }));
+  }
+
+  if (period.type === 'year' || diffDays <= 366) {
+    // Monthly aggregation
+    const buckets: Record<string, number> = {};
+    const cursor = new Date(period.start.getFullYear(), period.start.getMonth(), 1);
+    while (cursor <= period.end) {
+      const key = cursor.toLocaleDateString('en-GB', { month: 'short' });
+      buckets[key] = 0;
+      cursor.setMonth(cursor.getMonth() + 1);
+    }
+    sales.forEach((x) => {
+      const d = new Date(x.created_at);
+      const key = d.toLocaleDateString('en-GB', { month: 'short' });
+      buckets[key] = (buckets[key] ?? 0) + (x.amount ?? 0);
+    });
+    return Object.entries(buckets).map(([label, v]) => ({ label, sales: v }));
+  }
+
+  // For very long ranges, aggregate by month as well
+  const buckets: Record<string, number> = {};
+  sales.forEach((x) => {
+    const d = new Date(x.created_at);
+    const key = d.toLocaleDateString('en-GB', { month: 'short', year: '2-digit' });
+    buckets[key] = (buckets[key] ?? 0) + (x.amount ?? 0);
+  });
+  return Object.entries(buckets).map(([label, v]) => ({ label, sales: v }));
 }

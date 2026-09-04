@@ -57,6 +57,22 @@ export function startOfYear(d: Date = new Date()): Date {
   return new Date(d.getFullYear(), 0, 1);
 }
 
+export function endOfWeek(d: Date = new Date()): Date {
+  const x = startOfDay(d);
+  const day = x.getDay();
+  x.setDate(x.getDate() - day + 6);
+  x.setHours(23, 59, 59, 999);
+  return x;
+}
+
+export function endOfMonth(d: Date = new Date()): Date {
+  return new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999);
+}
+
+export function endOfYear(d: Date = new Date()): Date {
+  return new Date(d.getFullYear(), 11, 31, 23, 59, 59, 999);
+}
+
 export function toIsoDate(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
