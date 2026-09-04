@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
-import { Plus, CircleDot, Play, Square, Clock, Pencil, Trash2, User } from 'lucide-react';
+import { useEffect, useState, useCallback } from 'react';
+import { Plus, CircleDot, Play, Square, Clock, Pencil, Trash2, User, X, Banknote, CreditCard, SplitSquareHorizontal, Check } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/lib/toast';
-import { formatMoney, formatDuration } from '@/lib/format';
+import { formatMoney, formatDuration, formatDateTime } from '@/lib/format';
 import type { BilliardTable, BilliardSession } from '@/types/db';
 import { Modal, ConfirmDialog } from '@/components/Modal';
 import { LoadingState, EmptyState } from '@/components/States';
@@ -14,6 +14,8 @@ type ActiveSession = BilliardSession & {
   billiard_tables: { name: string };
   customers: { full_name: string } | null;
 };
+
+type PayMethod = 'cash' | 'credit' | 'split';
 
 export function BilliardPage() {
   const { t } = useI18n();
@@ -28,13 +30,28 @@ export function BilliardPage() {
   const [deleteTarget, setDeleteTarget] = useState<BilliardTable | null>(null);
   const [startModal, setStartModal] = useState<BilliardTable | null>(null);
   const [startCustomer, setStartCustomer] = useState<string>('');
-  const [endingSession, setEndingSession] = useState<ActiveSession | null>(null);
 
+  // Cancel session state
+  const [cancelTarget, setCancelTarget] = useState<ActiveSession | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelling, setCancelling] = useState(false);
+
+  // Finish session state
+  const [finishTarget, setFinishTarget] = useState<ActiveSession | null>(null);
+  const [finishPayMethod, setFinishPayMethod] = useState<PayMethod>('cash');
+  const [finishCash, setFinishCash] = useState('0');
+  const [finishCredit, setFinishCredit] = useState('0');
+  const [finishNote, setFinishNote] = useState('');
+  const [finishing, setFinishing] = useState(false);
+
+  // Live timer tick
+  const [, setNow] = useState(Date.now());
   useEffect(() => {
-    load();
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
   }, []);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     const [tRes, sRes, eRes] = await Promise.all([
       supabase.from('billiard_tables').select('*').order('name'),
@@ -46,7 +63,7 @@ export function BilliardPage() {
       supabase
         .from('billiard_sessions')
         .select('*, billiard_tables(name), customers(full_name)')
-        .eq('status', 'ended')
+        .in('status', ['ended', 'cancelled'])
         .order('end_time', { ascending: false })
         .range(0, 9),
     ]);
@@ -54,7 +71,11 @@ export function BilliardPage() {
     setActiveSessions((sRes.data as ActiveSession[]) ?? []);
     setEndedSessions((eRes.data as ActiveSession[]) ?? []);
     setLoading(false);
-  }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
 
   function openAddTable() {
     setEditingTable(null);
@@ -115,14 +136,113 @@ export function BilliardPage() {
     }
   }
 
-  async function confirmEndSession() {
-    if (!endingSession) return;
-    const { error } = await supabase.rpc('end_session', { p_session_id: endingSession.id });
+  function openCancel(session: ActiveSession) {
+    setCancelTarget(session);
+    setCancelReason('');
+  }
+
+  async function confirmCancelSession() {
+    if (!cancelTarget) return;
+    setCancelling(true);
+    const { error } = await supabase.rpc('cancel_session', {
+      p_session_id: cancelTarget.id,
+      p_reason: cancelReason || null,
+    });
+    setCancelling(false);
     if (error) {
       toast(error.message, 'error');
     } else {
-      toast(t('bill.end') + ' ✓', 'success');
-      setEndingSession(null);
+      toast(t('bill.cancelSuccess') + ' ✓', 'success');
+      setCancelTarget(null);
+      setCancelReason('');
+      load();
+    }
+  }
+
+  function getDuration(session: ActiveSession): number {
+    return Math.floor((Date.now() - new Date(session.start_time).getTime()) / 1000);
+  }
+
+  function getCost(session: ActiveSession): number {
+    const table = tables.find((tb) => tb.id === session.table_id);
+    const hourly = table?.hourly_rate ?? 0;
+    return Math.ceil((getDuration(session) / 3600) * hourly);
+  }
+
+  function openFinish(session: ActiveSession) {
+    setFinishTarget(session);
+    const cost = getCost(session);
+    setFinishPayMethod('cash');
+    setFinishCash(String(cost));
+    setFinishCredit('0');
+    setFinishNote('');
+  }
+
+  // Auto-update payment amounts when finish target changes or time passes
+  useEffect(() => {
+    if (!finishTarget) return;
+    const cost = getCost(finishTarget);
+    if (finishPayMethod === 'cash') {
+      setFinishCash(String(cost));
+      setFinishCredit('0');
+    } else if (finishPayMethod === 'credit') {
+      setFinishCash('0');
+      setFinishCredit(String(cost));
+    } else {
+      const currentCash = parseInt(finishCash, 10) || 0;
+      if (currentCash > 0 && currentCash < cost) {
+        setFinishCredit(String(cost - currentCash));
+      } else {
+        setFinishCash(String(Math.ceil(cost / 2)));
+        setFinishCredit(String(cost - Math.ceil(cost / 2)));
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [finishTarget, finishPayMethod]);
+
+  function setFinishPay(method: PayMethod) {
+    setFinishPayMethod(method);
+    const cost = finishTarget ? getCost(finishTarget) : 0;
+    if (method === 'cash') {
+      setFinishCash(String(cost));
+      setFinishCredit('0');
+    } else if (method === 'credit') {
+      setFinishCash('0');
+      setFinishCredit(String(cost));
+    } else {
+      setFinishCash(String(Math.ceil(cost / 2)));
+      setFinishCredit(String(cost - Math.ceil(cost / 2)));
+    }
+  }
+
+  const finishCost = finishTarget ? getCost(finishTarget) : 0;
+  const finishCashVal = parseInt(finishCash, 10) || 0;
+  const finishCreditVal = parseInt(finishCredit, 10) || 0;
+  const finishPaymentValid = finishCashVal + finishCreditVal === finishCost && finishCost > 0;
+  const finishHasCustomer = !!finishTarget?.customer_id;
+  const finishCanCredit = finishHasCustomer;
+
+  async function confirmFinishSession() {
+    if (!finishTarget) return;
+    if (!finishPaymentValid) {
+      toast(t('common.required'), 'error');
+      return;
+    }
+    setFinishing(true);
+    const { error } = await supabase.rpc('finish_session', {
+      p_session_id: finishTarget.id,
+      p_total_cost: finishCost,
+      p_cash_amount: finishCashVal,
+      p_credit_amount: finishCreditVal,
+      p_note: finishNote || null,
+    });
+    setFinishing(false);
+    if (error) {
+      toast(error.message, 'error');
+    } else {
+      toast(t('bill.finishSuccess') + ' ✓', 'success');
+      setFinishTarget(null);
+      setFinishNote('');
       load();
     }
   }
@@ -141,6 +261,16 @@ export function BilliardPage() {
       render: (s) => <span className="text-slate-600 dark:text-slate-300">{s.customers?.full_name ?? t('bill.selectCustomer')}</span>,
     },
     {
+      key: 'status',
+      header: t('common.status'),
+      render: (s) =>
+        s.status === 'cancelled' ? (
+          <span className="badge-red">{t('bill.cancelled')}</span>
+        ) : (
+          <span className="badge-green">{t('bill.completed')}</span>
+        ),
+    },
+    {
       key: 'duration',
       header: t('bill.duration'),
       align: 'right',
@@ -150,7 +280,12 @@ export function BilliardPage() {
       key: 'cost',
       header: t('bill.cost'),
       align: 'right',
-      render: (s) => <span className="font-mono font-medium text-slate-700 dark:text-slate-200">{formatMoney(s.cost ?? 0)}</span>,
+      render: (s) =>
+        s.status === 'cancelled' ? (
+          <span className="font-mono text-slate-400">—</span>
+        ) : (
+          <span className="font-mono font-medium text-slate-700 dark:text-slate-200">{formatMoney(s.cost ?? 0)}</span>
+        ),
     },
   ];
 
@@ -180,8 +315,8 @@ export function BilliardPage() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {tables.map((tb) => {
             const session = activeSessions.find((s) => s.table_id === tb.id);
-            const duration = session ? Math.floor((Date.now() - new Date(session.start_time).getTime()) / 1000) : 0;
-            const cost = session ? Math.ceil((duration / 3600) * tb.hourly_rate) : 0;
+            const duration = session ? getDuration(session) : 0;
+            const cost = session ? getCost(session) : 0;
             return (
               <div
                 key={tb.id}
@@ -222,10 +357,16 @@ export function BilliardPage() {
                         </span>
                         <span className="font-mono text-sm font-semibold text-emerald-600 dark:text-emerald-400">{formatMoney(cost)}</span>
                       </div>
-                      <button className="btn-danger w-full" onClick={() => setEndingSession(session)}>
-                        <Square className="h-4 w-4" />
-                        {t('bill.end')}
-                      </button>
+                      <div className="flex gap-2">
+                        <button className="btn-danger flex-1" onClick={() => openCancel(session)}>
+                          <X className="h-4 w-4" />
+                          {t('bill.cancel')}
+                        </button>
+                        <button className="btn-primary flex-1" onClick={() => openFinish(session)}>
+                          <Check className="h-4 w-4" />
+                          {t('bill.finish')}
+                        </button>
+                      </div>
                     </div>
                   ) : (
                     <div className="space-y-2">
@@ -246,10 +387,10 @@ export function BilliardPage() {
         </div>
       )}
 
-      {/* Recent ended sessions */}
+      {/* Recent sessions */}
       {endedSessions.length > 0 && (
         <div className="card p-5">
-          <h3 className="section-title mb-4">{t('bill.activeOnly')}</h3>
+          <h3 className="section-title mb-4">{t('bill.recentSessions')}</h3>
           <DataTable columns={endedColumns} rows={endedSessions} />
         </div>
       )}
@@ -318,34 +459,174 @@ export function BilliardPage() {
         </div>
       </Modal>
 
-      {/* End session confirmation modal */}
-      <Modal open={!!endingSession} onClose={() => setEndingSession(null)} title={t('bill.end')} size="sm">
-        {endingSession && (
+      {/* Cancel session modal */}
+      <Modal open={!!cancelTarget} onClose={() => setCancelTarget(null)} title={t('bill.cancelTitle')} size="sm">
+        {cancelTarget && (
           <div className="space-y-4">
+            <div className="rounded-xl bg-amber-50 p-4 dark:bg-amber-500/10">
+              <p className="text-sm text-amber-700 dark:text-amber-400">{t('bill.cancelMsg')}</p>
+            </div>
             <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800">
               <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-                {endingSession.billiard_tables?.name ?? '—'}
+                {cancelTarget.billiard_tables?.name ?? '—'}
               </p>
-              {endingSession.customers && (
-                <p className="text-xs text-slate-500">{endingSession.customers.full_name}</p>
+              {cancelTarget.customers && (
+                <p className="text-xs text-slate-500">{cancelTarget.customers.full_name}</p>
               )}
-              <div className="mt-2 flex items-center justify-between">
-                <span className="flex items-center gap-1.5 text-xs text-slate-500">
-                  <Clock className="h-3.5 w-3.5" />
-                  {formatDuration(Math.floor((Date.now() - new Date(endingSession.start_time).getTime()) / 1000))}
-                </span>
-                <span className="font-mono text-sm font-semibold text-emerald-600 dark:text-emerald-400">
-                  {formatMoney(Math.ceil((Math.floor((Date.now() - new Date(endingSession.start_time).getTime()) / 1000) / 3600) * (tables.find((tb) => tb.id === endingSession.table_id)?.hourly_rate ?? 0)))}
-                </span>
+              <div className="mt-2 flex items-center gap-1.5 text-xs text-slate-500">
+                <Clock className="h-3.5 w-3.5" />
+                {formatDateTime(cancelTarget.start_time)}
               </div>
             </div>
+            <div>
+              <label className="label">{t('bill.cancelReason')}</label>
+              <input
+                className="input"
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                placeholder={t('bill.cancelReason')}
+              />
+            </div>
             <div className="flex justify-end gap-3 pt-2">
-              <button className="btn-secondary" onClick={() => setEndingSession(null)}>
+              <button className="btn-secondary" onClick={() => setCancelTarget(null)}>
+                {t('bill.cancelKeep')}
+              </button>
+              <button className="btn-danger" onClick={confirmCancelSession} disabled={cancelling}>
+                <X className="h-4 w-4" />
+                {t('bill.cancelConfirm')}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Finish session modal */}
+      <Modal open={!!finishTarget} onClose={() => setFinishTarget(null)} title={t('bill.finishTitle')} size="md">
+        {finishTarget && (
+          <div className="space-y-4">
+            {/* Session summary */}
+            <div className="rounded-xl bg-slate-50 p-4 dark:bg-slate-800">
+              <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('bill.finishSummary')}</p>
+              <div className="space-y-2 text-sm">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">{t('bill.title')}</span>
+                  <span className="font-medium text-slate-700 dark:text-slate-200">{finishTarget.billiard_tables?.name ?? '—'}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">{t('bill.customer')}</span>
+                  <span className="font-medium text-slate-700 dark:text-slate-200">{finishTarget.customers?.full_name ?? t('bill.selectCustomer')}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">{t('bill.startTime')}</span>
+                  <span className="font-mono text-slate-600 dark:text-slate-300">{formatDateTime(finishTarget.start_time)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">{t('bill.duration')}</span>
+                  <span className="font-mono text-slate-600 dark:text-slate-300">{formatDuration(getDuration(finishTarget))}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">{t('bill.hourlyRate')}</span>
+                  <span className="font-mono text-slate-600 dark:text-slate-300">{formatMoney(tables.find((tb) => tb.id === finishTarget.table_id)?.hourly_rate ?? 0)}</span>
+                </div>
+                <div className="flex justify-between border-t border-slate-200 pt-2 dark:border-slate-700">
+                  <span className="font-medium text-slate-700 dark:text-slate-200">{t('bill.totalAmount')}</span>
+                  <span className="font-mono text-lg font-bold text-emerald-600 dark:text-emerald-400">{formatMoney(finishCost)}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Payment method selection */}
+            <div>
+              <label className="label">{t('bill.paymentMethod')}</label>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  onClick={() => setFinishPay('cash')}
+                  className={`flex flex-col items-center gap-1 rounded-xl border p-3 transition-colors ${
+                    finishPayMethod === 'cash'
+                      ? 'border-emerald-500 bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10'
+                      : 'border-slate-200 text-slate-500 dark:border-slate-700'
+                  }`}
+                >
+                  <Banknote className="h-5 w-5" />
+                  <span className="text-xs font-medium">{t('bill.fullCash')}</span>
+                </button>
+                <button
+                  onClick={() => setFinishPay('credit')}
+                  disabled={!finishCanCredit}
+                  className={`flex flex-col items-center gap-1 rounded-xl border p-3 transition-colors disabled:opacity-40 ${
+                    finishPayMethod === 'credit'
+                      ? 'border-amber-500 bg-amber-50 text-amber-600 dark:bg-amber-500/10'
+                      : 'border-slate-200 text-slate-500 dark:border-slate-700'
+                  }`}
+                >
+                  <CreditCard className="h-5 w-5" />
+                  <span className="text-xs font-medium">{t('bill.fullCredit')}</span>
+                </button>
+                <button
+                  onClick={() => setFinishPay('split')}
+                  disabled={!finishCanCredit}
+                  className={`flex flex-col items-center gap-1 rounded-xl border p-3 transition-colors disabled:opacity-40 ${
+                    finishPayMethod === 'split'
+                      ? 'border-blue-500 bg-blue-50 text-blue-600 dark:bg-blue-500/10'
+                      : 'border-slate-200 text-slate-500 dark:border-slate-700'
+                  }`}
+                >
+                  <SplitSquareHorizontal className="h-5 w-5" />
+                  <span className="text-xs font-medium">{t('bill.split')}</span>
+                </button>
+              </div>
+              {!finishCanCredit && (
+                <p className="mt-2 text-xs text-amber-500">{t('bill.customer')} — {t('bill.selectCustomer')}</p>
+              )}
+            </div>
+
+            {/* Split payment inputs */}
+            {finishPayMethod === 'split' && (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="label">{t('sale.cash')}</label>
+                  <input
+                    type="number"
+                    className="input"
+                    value={finishCash}
+                    onChange={(e) => {
+                      setFinishCash(e.target.value);
+                      const c = parseInt(e.target.value, 10) || 0;
+                      setFinishCredit(String(finishCost - c));
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className="label">{t('sale.credit')}</label>
+                  <input type="number" className="input" value={finishCredit} readOnly />
+                </div>
+              </div>
+            )}
+
+            {/* Payment summary */}
+            <div className="flex items-center justify-between rounded-xl bg-slate-50 p-3 dark:bg-slate-800">
+              <div className="text-sm">
+                <p className="text-slate-500">{t('sale.cash')}: <span className="font-mono font-medium text-emerald-600">{formatMoney(finishCashVal)}</span></p>
+                <p className="text-slate-500">{t('sale.credit')}: <span className="font-mono font-medium text-amber-600">{formatMoney(finishCreditVal)}</span></p>
+              </div>
+              <span className={`text-xs font-medium ${finishPaymentValid ? 'text-emerald-600' : 'text-rose-500'}`}>
+                {finishPaymentValid ? '✓' : '✗'}
+              </span>
+            </div>
+
+            {/* Note */}
+            <div>
+              <label className="label">{t('common.notes')}</label>
+              <input className="input" value={finishNote} onChange={(e) => setFinishNote(e.target.value)} />
+            </div>
+
+            <div className="flex justify-end gap-3 pt-2">
+              <button className="btn-secondary" onClick={() => setFinishTarget(null)}>
                 {t('common.cancel')}
               </button>
-              <button className="btn-danger" onClick={confirmEndSession}>
-                <Square className="h-4 w-4" />
-                {t('bill.end')}
+              <button className="btn-primary" onClick={confirmFinishSession} disabled={finishing || !finishPaymentValid}>
+                <Check className="h-4 w-4" />
+                {t('bill.finish')}
               </button>
             </div>
           </div>
