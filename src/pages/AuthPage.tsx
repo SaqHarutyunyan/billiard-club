@@ -7,11 +7,11 @@ import { Moon, Sun } from 'lucide-react';
 
 type Mode = 'login' | 'signup' | 'forgot' | 'reset' | 'success';
 
-export function AuthPage() {
+export function AuthPage({ initialMode, onRecoveryDone }: { initialMode?: Mode; onRecoveryDone?: () => void }) {
   const { signIn, signUp, resetPasswordForEmail, updatePassword } = useAuth();
   const { t } = useI18n();
   const { theme, toggle } = useTheme();
-  const [mode, setMode] = useState<Mode>('signup');
+  const [mode, setMode] = useState<Mode>(initialMode ?? 'signup');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -20,6 +20,7 @@ export function AuthPage() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    if (initialMode === 'reset') return;
     const hash = window.location.hash;
     const params = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash);
     if (params.get('type') === 'recovery') {
@@ -28,7 +29,7 @@ export function AuthPage() {
       setConfirmPassword('');
       setError(null);
     }
-  }, []);
+  }, [initialMode]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -75,6 +76,7 @@ export function AuthPage() {
       setPassword('');
       setConfirmPassword('');
       setMode('success');
+      if (onRecoveryDone) onRecoveryDone();
     }
   }
 

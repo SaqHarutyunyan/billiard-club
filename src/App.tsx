@@ -1,4 +1,5 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { ThemeProvider } from '@/lib/theme';
 import { I18nProvider } from '@/lib/i18n';
@@ -21,14 +22,33 @@ import { AnalyticsPage } from '@/pages/AnalyticsPage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { Loader2 } from 'lucide-react';
 
+function isRecoveryFlow() {
+  const hash = window.location.hash;
+  const params = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash);
+  return params.get('type') === 'recovery';
+}
+
 function ProtectedRoutes() {
   const { session, loading } = useAuth();
+  const [recovery, setRecovery] = useState(isRecoveryFlow());
+
+  useEffect(() => {
+    if (!recovery) return;
+    const hash = window.location.hash;
+    const params = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash);
+    if (params.get('type') === 'recovery') {
+      const cleanUrl = window.location.origin + window.location.pathname;
+      window.history.replaceState(null, '', cleanUrl);
+    }
+  }, [recovery]);
+
   if (loading)
     return (
       <div className="flex h-screen items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-slate-400" />
       </div>
     );
+  if (recovery) return <AuthPage initialMode="reset" onRecoveryDone={() => setRecovery(false)} />;
   if (!session) return <AuthPage />;
   return (
     <Routes>
