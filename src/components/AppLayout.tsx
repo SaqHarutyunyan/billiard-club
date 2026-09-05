@@ -180,7 +180,7 @@ export function AppLayout() {
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="ml-auto flex items-center gap-1.5">
             <div className="relative">
               <select
                 className="input cursor-pointer py-2 pl-9 pr-8 text-xs"
