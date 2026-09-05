@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Save, Database, Trash2, Lock, Download, Shield, Sun, Moon } from 'lucide-react';
+import { Save, Database, Trash2, Lock, Download, Shield, Sun, Moon, HardDriveDownload, FileSpreadsheet, Archive } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/lib/toast';
@@ -10,7 +10,7 @@ import type { Settings as SettingsType, AuditLog } from '@/types/db';
 import { SectionCard } from '@/components/Card';
 import { LoadingState, EmptyState } from '@/components/States';
 import { ConfirmDialog } from '@/components/Modal';
-import { exportCsv } from '@/lib/export';
+import { exportCsv, downloadJson } from '@/lib/export';
 
 export function SettingsPage() {
   const { t } = useI18n();
@@ -25,6 +25,9 @@ export function SettingsPage() {
   const [seedOpen, setSeedOpen] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [newPassword, setNewPassword] = useState('');
+  const [backing, setBacking] = useState(false);
+  const [backupCounts, setBackupCounts] = useState<Record<string, number> | null>(null);
+  const [lastBackup, setLastBackup] = useState<string | null>(null);
 
   useEffect(() => {
     load();
@@ -215,6 +218,98 @@ export function SettingsPage() {
     load();
   }
 
+  const BACKUP_TABLES = [
+    'customers',
+    'product_categories',
+    'products',
+    'billiard_tables',
+    'billiard_sessions',
+    'sales',
+    'sale_items',
+    'transactions',
+    'payments',
+    'expenses',
+    'audit_logs',
+    'settings',
+    'monthly_reports',
+  ] as const;
+
+  async function fullBackup() {
+    setBacking(true);
+    try {
+      const results: Record<string, unknown[]> = {};
+      const counts: Record<string, number> = {};
+      await Promise.all(
+        BACKUP_TABLES.map(async (table) => {
+          const { data, error } = await supabase.from(table).select('*');
+          if (error) {
+            results[table] = [];
+            counts[table] = 0;
+          } else {
+            results[table] = data ?? [];
+            counts[table] = (data ?? []).length;
+          }
+        })
+      );
+      const backup = {
+        metadata: {
+          app: 'billiard-club-manager',
+          version: 1,
+          exported_at: new Date().toISOString(),
+          table_count: BACKUP_TABLES.length,
+          total_records: Object.values(counts).reduce((a, b) => a + b, 0),
+        },
+        data: results,
+      };
+      const ts = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+      downloadJson(`backup-${ts}.json`, backup);
+      setBackupCounts(counts);
+      setLastBackup(new Date().toISOString());
+      toast(t('set.backupCreated'), 'success');
+    } catch {
+      toast(t('set.backupError'), 'error');
+    }
+    setBacking(false);
+  }
+
+  async function exportAllCsv() {
+    setBacking(true);
+    try {
+      const [c, p, s, si, tx, bs, bt, pm, ex, al, st, cg, mr] = await Promise.all([
+        supabase.from('customers').select('*'),
+        supabase.from('products').select('*'),
+        supabase.from('sales').select('*'),
+        supabase.from('sale_items').select('*'),
+        supabase.from('transactions').select('*'),
+        supabase.from('billiard_sessions').select('*'),
+        supabase.from('billiard_tables').select('*'),
+        supabase.from('payments').select('*'),
+        supabase.from('expenses').select('*'),
+        supabase.from('audit_logs').select('*'),
+        supabase.from('settings').select('*'),
+        supabase.from('product_categories').select('*'),
+        supabase.from('monthly_reports').select('*'),
+      ]);
+      const csvData: Record<string, string>[] = [];
+      const tables = [
+        ['customers', c.data], ['products', p.data], ['sales', s.data], ['sale_items', si.data],
+        ['transactions', tx.data], ['billiard_sessions', bs.data], ['billiard_tables', bt.data],
+        ['payments', pm.data], ['expenses', ex.data], ['audit_logs', al.data], ['settings', st.data],
+        ['product_categories', cg.data], ['monthly_reports', mr.data],
+      ] as const;
+      for (const [, data] of tables) {
+        for (const row of (data ?? []) as Record<string, unknown>[]) {
+          csvData.push(row as Record<string, string>);
+        }
+      }
+      exportCsv('all-data.csv', csvData);
+      toast(t('set.backupCreated'), 'success');
+    } catch {
+      toast(t('set.backupError'), 'error');
+    }
+    setBacking(false);
+  }
+
   if (loading || !settings) return <LoadingState />;
 
   return (
@@ -343,21 +438,57 @@ export function SettingsPage() {
               </button>
             </div>
           </div>
-          <button
-            className="btn-secondary w-full"
-            onClick={async () => {
-              const [c, p, s, tx] = await Promise.all([
-                supabase.from('customers').select('*'),
-                supabase.from('products').select('*'),
-                supabase.from('sales').select('*'),
-                supabase.from('transactions').select('*'),
-              ]);
-              exportCsv('all-data.csv', [...(c.data ?? []), ...(p.data ?? []), ...(s.data ?? []), ...(tx.data ?? [])]);
-            }}
-          >
-            <Download className="h-4 w-4" />
-            {t('set.exportAll')}
-          </button>
+        </div>
+      </SectionCard>
+
+      {/* Backup & Export */}
+      <SectionCard title={t('set.backup')}>
+        <div className="space-y-4">
+          <div className="flex flex-col gap-2 rounded-xl bg-slate-50 p-4 dark:bg-slate-800">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <p className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-200">
+                  <Archive className="h-4 w-4 text-emerald-500" />
+                  {t('set.backupFull')}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">{t('set.backupFullHelp')}</p>
+              </div>
+              <button className="btn-primary shrink-0" onClick={fullBackup} disabled={backing}>
+                <HardDriveDownload className="h-4 w-4" />
+                {t('set.backupFull')}
+              </button>
+            </div>
+            {backupCounts && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {Object.entries(backupCounts).map(([table, count]) => (
+                  <span key={table} className="rounded-md bg-slate-200 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+                    {table}: {count}
+                  </span>
+                ))}
+              </div>
+            )}
+            {lastBackup && (
+              <p className="text-xs text-slate-400">
+                {t('set.lastBackup')}: {formatDateTime(lastBackup)}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-2 rounded-xl bg-slate-50 p-4 dark:bg-slate-800">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <p className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-200">
+                  <FileSpreadsheet className="h-4 w-4 text-blue-500" />
+                  {t('set.backupCsv')}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">{t('set.backupCsvHelp')}</p>
+              </div>
+              <button className="btn-secondary shrink-0" onClick={exportAllCsv} disabled={backing}>
+                <Download className="h-4 w-4" />
+                {t('set.backupCsv')}
+              </button>
+            </div>
+          </div>
         </div>
       </SectionCard>
 

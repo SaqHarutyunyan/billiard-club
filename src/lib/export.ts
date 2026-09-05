@@ -29,3 +29,13 @@ function triggerDownload(blob: Blob, filename: string) {
 export function printPage() {
   window.print();
 }
+
+export function downloadJson(filename: string, data: unknown) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8;' });
+  triggerDownload(blob, filename);
+}
+
+export function downloadText(filename: string, text: string, mime = 'text/plain;charset=utf-8;') {
+  const blob = new Blob([text], { type: mime });
+  triggerDownload(blob, filename);
+}

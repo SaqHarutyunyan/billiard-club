@@ -10,6 +10,7 @@ type AuthContextType = {
   signUp: (email: string, password: string) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
   updatePassword: (newPassword: string) => Promise<{ error: string | null }>;
+  resetPasswordForEmail: (email: string) => Promise<{ error: string | null }>;
 };
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -55,6 +56,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     updatePassword: async (newPassword) => {
       const { error } = await supabase.auth.updateUser({ password: newPassword });
+      return { error: error ? error.message : null };
+    },
+    resetPasswordForEmail: async (email) => {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: window.location.origin,
+      });
       return { error: error ? error.message : null };
     },
   };
