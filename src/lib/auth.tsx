@@ -59,8 +59,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return { error: error ? error.message : null };
     },
     resetPasswordForEmail: async (email) => {
+      const redirectTo = window.location.origin;
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: window.location.origin,
+        redirectTo,
       });
       return { error: error ? error.message : null };
     },
