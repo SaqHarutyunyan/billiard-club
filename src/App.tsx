@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
+import type { AuthChangeEvent } from '@supabase/supabase-js';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { ThemeProvider } from '@/lib/theme';
 import { I18nProvider } from '@/lib/i18n';
@@ -21,34 +22,43 @@ import { ReportsPage } from '@/pages/ReportsPage';
 import { AnalyticsPage } from '@/pages/AnalyticsPage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { Loader2 } from 'lucide-react';
-
-function isRecoveryFlow() {
-  const hash = window.location.hash;
-  const params = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash);
-  return params.get('type') === 'recovery';
-}
+import { supabase } from '@/lib/supabase';
 
 function ProtectedRoutes() {
   const { session, loading } = useAuth();
-  const [recovery, setRecovery] = useState(isRecoveryFlow());
-
-  useEffect(() => {
-    if (!recovery) return;
+  const [recoveryReady, setRecoveryReady] = useState(false);
+  const [recoveryPending, setRecoveryPending] = useState(() => {
+    if (typeof window === 'undefined') return false;
     const hash = window.location.hash;
     const params = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash);
-    if (params.get('type') === 'recovery') {
-      const cleanUrl = window.location.origin + window.location.pathname;
-      window.history.replaceState(null, '', cleanUrl);
-    }
-  }, [recovery]);
+    return params.get('type') === 'recovery';
+  });
 
-  if (loading)
+  useEffect(() => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event: AuthChangeEvent) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setRecoveryReady(true);
+        setRecoveryPending(false);
+      }
+    });
+    return () => sub.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!recoveryPending) return;
+    const timeout = setTimeout(() => setRecoveryPending(false), 5000);
+    return () => clearTimeout(timeout);
+  }, [recoveryPending]);
+
+  const showSpinner = loading || (recoveryPending && !recoveryReady);
+
+  if (showSpinner)
     return (
       <div className="flex h-screen items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-slate-400" />
       </div>
     );
-  if (recovery) return <AuthPage initialMode="reset" onRecoveryDone={() => setRecovery(false)} />;
+  if (recoveryReady) return <AuthPage initialMode="reset" onRecoveryDone={() => setRecoveryReady(false)} />;
   if (!session) return <AuthPage />;
   return (
     <Routes>

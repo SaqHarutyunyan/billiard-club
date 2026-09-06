@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { CircleDot, Mail, Lock, Loader2, Eye, EyeOff, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { useI18n } from '@/lib/i18n';
@@ -18,18 +18,6 @@ export function AuthPage({ initialMode, onRecoveryDone }: { initialMode?: Mode; 
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    if (initialMode === 'reset') return;
-    const hash = window.location.hash;
-    const params = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash);
-    if (params.get('type') === 'recovery') {
-      setMode('reset');
-      setPassword('');
-      setConfirmPassword('');
-      setError(null);
-    }
-  }, [initialMode]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -71,8 +59,17 @@ export function AuthPage({ initialMode, onRecoveryDone }: { initialMode?: Mode; 
     const { error: err } = await updatePassword(password);
     setLoading(false);
     if (err) {
-      setError(t('auth.linkExpired'));
+      const lower = err.toLowerCase();
+      if (lower.includes('expired') || lower.includes('invalid') || lower.includes('token') || lower.includes('session') || lower.includes('not found')) {
+        setError(t('auth.linkExpired'));
+      } else {
+        setError(t('auth.recoveryError'));
+      }
     } else {
+      if (window.location.hash) {
+        const cleanUrl = window.location.origin + window.location.pathname;
+        window.history.replaceState(null, '', cleanUrl);
+      }
       setPassword('');
       setConfirmPassword('');
       setMode('success');
