@@ -343,14 +343,23 @@ export function BilliardPage() {
                         </span>
                         <span className="font-mono text-sm font-semibold text-emerald-600 dark:text-emerald-400">{formatMoney(cost)}</span>
                       </div>
-                      <div className="flex gap-2">
-                        <button className="btn-danger flex-1" onClick={() => openCancel(session)}>
-                          <X className="h-4 w-4" />
+                      <div className="flex items-stretch gap-2">
+                        <button
+                          className="group flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-medium text-slate-500 transition-all hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600 dark:border-slate-700 dark:text-slate-400 dark:hover:border-rose-500/40 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+                          onClick={() => openCancel(session)}
+                        >
+                          <X className="h-4 w-4 transition-transform group-hover:scale-110" />
                           {t('bill.cancel')}
                         </button>
-                        <button className="btn-primary flex-1" onClick={() => openFinish(session)}>
-                          <Check className="h-4 w-4" />
+                        <button
+                          className="group flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:from-emerald-600 hover:to-teal-700 hover:shadow-md active:scale-[0.98]"
+                          onClick={() => openFinish(session)}
+                        >
+                          <Check className="h-4 w-4 transition-transform group-hover:scale-110" />
                           {t('bill.finish')}
+                          <span className="ml-1 rounded-md bg-white/20 px-1.5 py-0.5 font-mono text-xs">
+                            {formatMoney(cost)}
+                          </span>
                         </button>
                       </div>
                     </div>
@@ -360,8 +369,11 @@ export function BilliardPage() {
                       <p className="text-xs text-slate-500">
                         {t('bill.rate')}: <span className="font-mono">{formatMoney(tb.hourly_rate)}</span>
                       </p>
-                      <button className="btn-primary w-full" onClick={() => setStartModal(tb)}>
-                        <Play className="h-4 w-4" />
+                      <button
+                        className="group flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:from-emerald-600 hover:to-teal-700 hover:shadow-md active:scale-[0.98]"
+                        onClick={() => setStartModal(tb)}
+                      >
+                        <Play className="h-4 w-4 transition-transform group-hover:scale-110" />
                         {t('bill.start')}
                       </button>
                     </div>
@@ -610,8 +622,12 @@ export function BilliardPage() {
               <button className="btn-secondary" onClick={() => setFinishTarget(null)}>
                 {t('common.cancel')}
               </button>
-              <button className="btn-primary" onClick={confirmFinishSession} disabled={finishing || !canEndSession}>
-                <Check className="h-4 w-4" />
+              <button
+                className="group flex items-center justify-center gap-2 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:from-emerald-600 hover:to-teal-700 hover:shadow-md active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100"
+                onClick={confirmFinishSession}
+                disabled={finishing || !canEndSession}
+              >
+                <Check className="h-4 w-4 transition-transform group-hover:scale-110" />
                 {t('bill.finish')}
               </button>
             </div>
