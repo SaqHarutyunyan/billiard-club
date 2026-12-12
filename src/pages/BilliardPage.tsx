@@ -343,7 +343,7 @@ export function BilliardPage() {
                         </span>
                         <span className="font-mono text-sm font-semibold text-emerald-600 dark:text-emerald-400">{formatMoney(cost)}</span>
                       </div>
-                      <div className="flex items-stretch gap-2">
+                      <div className="flex flex-col items-stretch gap-2">
                         <button
                           className="group flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-medium text-slate-500 transition-all hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600 dark:border-slate-700 dark:text-slate-400 dark:hover:border-rose-500/40 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
                           onClick={() => openCancel(session)}
