@@ -5,7 +5,7 @@ import { supabase } from '@/lib/supabase';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/lib/toast';
 import { formatMoney, formatDuration } from '@/lib/format';
-import { roundTotal, DEFAULT_ROUNDING, type RoundingSettings } from '@/lib/rounding';
+import { roundSessionCost } from '@/lib/rounding';
 import type { Product, BilliardTable, BilliardSession } from '@/types/db';
 import { LoadingState } from '@/components/States';
 import { CustomerSelect } from '@/components/CustomerSelect';
@@ -38,7 +38,6 @@ export function NewSalePage() {
   const [note, setNote] = useState('');
   const [productSearch, setProductSearch] = useState('');
   const [now, setNow] = useState(Date.now());
-  const [roundingSettings, setRoundingSettings] = useState<RoundingSettings>(DEFAULT_ROUNDING);
 
   useEffect(() => {
     load();
@@ -48,16 +47,14 @@ export function NewSalePage() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [pRes, tRes, sRes, setRes] = await Promise.all([
+    const [pRes, tRes, sRes] = await Promise.all([
       supabase.from('products').select('*').order('name'),
       supabase.from('billiard_tables').select('*').order('name'),
       supabase.from('billiard_sessions').select('*').eq('status', 'active'),
-      supabase.from('settings').select('rounding_enabled, rounding_increment, rounding_mode').maybeSingle(),
     ]);
     setProducts((pRes.data as Product[]) ?? []);
     setTables((tRes.data as BilliardTable[]) ?? []);
     setActiveSessions((sRes.data as BilliardSession[]) ?? []);
-    if (setRes.data) setRoundingSettings(setRes.data as RoundingSettings);
     setLoading(false);
   }, []);
 
@@ -83,17 +80,17 @@ export function NewSalePage() {
     [activeSessions, now]
   );
 
-  // Recalculate total — billiard items use live cost if linked to a session
+  // Recalculate total — billiard sessions use their rounded live cost, products stay exact
   const rawTotal = useMemo(() => {
     return cart.reduce((s, i) => {
       if (i.kind === 'billiard' && i.session_id) {
-        return s + getLiveSessionCost(i.session_id);
+        return s + roundSessionCost(getLiveSessionCost(i.session_id));
       }
       return s + i.quantity * i.unit_price;
     }, 0);
   }, [cart, getLiveSessionCost]);
 
-  const total = useMemo(() => roundTotal(rawTotal, roundingSettings), [rawTotal, roundingSettings]);
+  const total = rawTotal;
 
   const filteredProducts = products.filter((p) => p.name.toLowerCase().includes(productSearch.toLowerCase()));
 
