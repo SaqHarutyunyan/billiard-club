@@ -200,9 +200,16 @@ export function BilliardPage() {
   const finishPayable = finishFrozenCost;
   const finishCashVal = parseInt(finishCash, 10) || 0;
   const finishCreditVal = parseInt(finishCredit, 10) || 0;
-  const finishHasCustomer = !!finishTarget?.customer_id;
+  const finishHasCustomer = !!finishCustomer;
   const finishCanCredit = finishHasCustomer;
   const canEndSession = finishCashVal + finishCreditVal === finishPayable;
+
+  function handleFinishCustomerChange(id: string) {
+    setFinishCustomer(id);
+    if (!id && finishPayMethod !== 'cash') {
+      setFinishPay('cash');
+    }
+  }
 
   async function confirmFinishSession() {
     if (!finishTarget) return;
@@ -524,7 +531,7 @@ export function BilliardPage() {
               <label className="label">{t('bill.customer')}</label>
               <CustomerSelect
                 value={finishCustomer}
-                onChange={setFinishCustomer}
+                onChange={handleFinishCustomerChange}
                 allowWalkIn
                 walkInLabel={t('bill.selectCustomer')}
                 label={t('bill.customer')}
