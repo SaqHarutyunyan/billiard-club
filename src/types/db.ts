@@ -64,6 +64,7 @@ export type BilliardSession = {
   end_time: string | null;
   duration_seconds: number | null;
   cost: number | null;
+  discount_amount: number;
   status: 'active' | 'ended' | 'cancelled';
   cancelled_at: string | null;
   cancel_reason: string | null;

@@ -188,6 +188,11 @@ const en: Dict = {
   'bill.cancelled': 'Cancelled',
   'bill.completed': 'Completed',
   'bill.recentSessions': 'Recent sessions',
+  'bill.discount': 'Discount',
+  'bill.discountAmount': 'Discount amount',
+  'bill.calculatedAmount': 'Calculated amount',
+  'bill.finalAmount': 'Final amount',
+  'bill.discountCol': 'Discount',
 
   // sales
   'sale.new': 'New sale',
@@ -580,6 +585,11 @@ const hy: Dict = {
   'bill.cancelled': 'Չեղարկված',
   'bill.completed': 'Ավարտված',
   'bill.recentSessions': 'Վերջին սեսիաներ',
+  'bill.discount': 'Զեղչ',
+  'bill.discountAmount': 'Զեղչի գումար',
+  'bill.calculatedAmount': 'Հաշվարկված գումար',
+  'bill.finalAmount': 'Վերջնական գումար',
+  'bill.discountCol': 'Զեղչ',
 
   'sale.new': 'Նոր վաճառք',
   'sale.title': 'Վաճառք',
@@ -963,6 +973,11 @@ const ru: Dict = {
   'bill.cancelled': 'Отменена',
   'bill.completed': 'Завершена',
   'bill.recentSessions': 'Недавние сессии',
+  'bill.discount': 'Скидка',
+  'bill.discountAmount': 'Сумма скидки',
+  'bill.calculatedAmount': 'Расчётная сумма',
+  'bill.finalAmount': 'Итоговая сумма',
+  'bill.discountCol': 'Скидка',
 
   'sale.new': 'Новая продажа',
   'sale.title': 'Продажи',

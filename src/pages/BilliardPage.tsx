@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Plus, CircleDot, Play, Square, Clock, Pencil, Trash2, User, X, Banknote, CreditCard, SplitSquareHorizontal, Check } from 'lucide-react';
+import { Plus, CircleDot, Play, Square, Clock, Pencil, Trash2, User, X, Banknote, CreditCard, SplitSquareHorizontal, Check, Percent } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/lib/toast';
@@ -44,6 +44,8 @@ export function BilliardPage() {
   const [finishCash, setFinishCash] = useState('0');
   const [finishCredit, setFinishCredit] = useState('0');
   const [finishNote, setFinishNote] = useState('');
+  const [finishDiscount, setFinishDiscount] = useState('0');
+  const [showDiscount, setShowDiscount] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [finishCustomer, setFinishCustomer] = useState<string>('');
 
@@ -179,12 +181,14 @@ export function BilliardPage() {
     setFinishPayMethod('cash');
     setFinishCash(String(cost));
     setFinishCredit('0');
+    setFinishDiscount('0');
+    setShowDiscount(false);
     setFinishNote('');
   }
 
   function setFinishPay(method: PayMethod) {
     setFinishPayMethod(method);
-    const payable = finishFrozenCost;
+    const payable = finishFinal;
     if (method === 'cash') {
       setFinishCash(String(payable));
       setFinishCredit('0');
@@ -197,12 +201,53 @@ export function BilliardPage() {
     }
   }
 
+  function setFinishPayFor(method: PayMethod, payable: number) {
+    setFinishPayMethod(method);
+    if (method === 'cash') {
+      setFinishCash(String(payable));
+      setFinishCredit('0');
+    } else if (method === 'credit') {
+      setFinishCash('0');
+      setFinishCredit(String(payable));
+    } else {
+      setFinishCash(String(Math.ceil(payable / 2)));
+      setFinishCredit(String(payable - Math.ceil(payable / 2)));
+    }
+  }
+
+  function toggleDiscount() {
+    if (showDiscount) {
+      setShowDiscount(false);
+      applyDiscount('0');
+    } else {
+      setShowDiscount(true);
+    }
+  }
+
+  function applyDiscount(value: string) {
+    setFinishDiscount(value);
+    const d = Math.max(0, Math.min(parseInt(value, 10) || 0, finishFrozenCost));
+    const final = finishFrozenCost - d;
+    if (finishPayMethod === 'cash') {
+      setFinishCash(String(final));
+      setFinishCredit('0');
+    } else if (finishPayMethod === 'credit') {
+      setFinishCash('0');
+      setFinishCredit(String(final));
+    } else {
+      setFinishCash(String(Math.ceil(final / 2)));
+      setFinishCredit(String(final - Math.ceil(final / 2)));
+    }
+  }
+
   const finishPayable = finishFrozenCost;
+  const finishDiscountVal = Math.max(0, Math.min(parseInt(finishDiscount, 10) || 0, finishFrozenCost));
+  const finishFinal = finishPayable - finishDiscountVal;
   const finishCashVal = parseInt(finishCash, 10) || 0;
   const finishCreditVal = parseInt(finishCredit, 10) || 0;
   const finishHasCustomer = !!finishCustomer;
   const finishCanCredit = finishHasCustomer;
-  const canEndSession = finishCashVal + finishCreditVal === finishPayable;
+  const canEndSession = finishCashVal + finishCreditVal === finishFinal;
 
   function handleFinishCustomerChange(id: string) {
     setFinishCustomer(id);
@@ -224,8 +269,9 @@ export function BilliardPage() {
       p_cash_amount: finishCashVal,
       p_credit_amount: finishCreditVal,
       p_note: finishNote || null,
-      p_payable_total: finishPayable,
+      p_payable_total: finishFinal,
       p_customer_id: finishCustomer || null,
+      p_discount: finishDiscountVal,
     });
     setFinishing(false);
     if (error) {
@@ -235,6 +281,8 @@ export function BilliardPage() {
       setFinishTarget(null);
       setFinishNote('');
       setFinishCustomer('');
+      setFinishDiscount('0');
+      setShowDiscount(false);
       load();
     }
   }
@@ -277,6 +325,17 @@ export function BilliardPage() {
           <span className="font-mono text-slate-400">—</span>
         ) : (
           <span className="font-mono font-medium text-slate-700 dark:text-slate-200">{formatMoney(s.cost ?? 0)}</span>
+        ),
+    },
+    {
+      key: 'discount',
+      header: t('bill.discountCol'),
+      align: 'right',
+      render: (s) =>
+        s.status === 'cancelled' || !s.discount_amount ? (
+          <span className="font-mono text-slate-400">—</span>
+        ) : (
+          <span className="font-mono text-rose-500">-{formatMoney(s.discount_amount)}</span>
         ),
     },
   ];
@@ -521,8 +580,53 @@ export function BilliardPage() {
                 </div>
                 <div className="flex justify-between border-t border-slate-200 pt-2 dark:border-slate-700">
                   <span className="font-medium text-slate-700 dark:text-slate-200">{t('bill.totalAmount')}</span>
-                  <span className="font-mono text-lg font-bold text-emerald-600 dark:text-emerald-400">{formatMoney(finishPayable)}</span>
+                  <span className="flex items-center gap-2">
+                    <span className="font-mono text-lg font-bold text-emerald-600 dark:text-emerald-400">{formatMoney(finishPayable)}</span>
+                    <button
+                      type="button"
+                      onClick={toggleDiscount}
+                      className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium transition-colors ${
+                        showDiscount
+                          ? 'border-amber-500 bg-amber-50 text-amber-600 dark:bg-amber-500/10'
+                          : 'border-slate-200 text-slate-500 hover:border-amber-300 hover:text-amber-600 dark:border-slate-700 dark:hover:border-amber-500/40'
+                      }`}
+                    >
+                      <Percent className="h-3.5 w-3.5" />
+                      {t('bill.discount')}
+                    </button>
+                  </span>
                 </div>
+                {showDiscount && (
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-sm text-slate-500">{t('bill.discountAmount')}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={finishPayable}
+                      className="input w-28 text-right font-mono"
+                      value={finishDiscount}
+                      onChange={(e) => applyDiscount(e.target.value)}
+                    />
+                  </div>
+                )}
+                {showDiscount && (
+                  <div className="flex justify-between text-sm">
+                    <span className="text-slate-500">{t('bill.calculatedAmount')}</span>
+                    <span className="font-mono text-slate-600 dark:text-slate-300">{formatMoney(finishPayable)}</span>
+                  </div>
+                )}
+                {showDiscount && (
+                  <div className="flex justify-between text-sm">
+                    <span className="text-slate-500">{t('bill.discountAmount')}</span>
+                    <span className="font-mono text-rose-500">-{formatMoney(finishDiscountVal)}</span>
+                  </div>
+                )}
+                {showDiscount && (
+                  <div className="flex justify-between border-t border-slate-200 pt-2 dark:border-slate-700">
+                    <span className="font-medium text-slate-700 dark:text-slate-200">{t('bill.finalAmount')}</span>
+                    <span className="font-mono text-lg font-bold text-emerald-600 dark:text-emerald-400">{formatMoney(finishFinal)}</span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -594,7 +698,7 @@ export function BilliardPage() {
                     onChange={(e) => {
                       setFinishCash(e.target.value);
                       const c = parseInt(e.target.value, 10) || 0;
-                      setFinishCredit(String(finishPayable - c));
+                      setFinishCredit(String(finishFinal - c));
                     }}
                   />
                 </div>
