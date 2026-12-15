@@ -248,21 +248,6 @@ export function BilliardPage() {
     );
   }
 
-  const splitTotal = playerSplits.reduce((s, p) => s + (parseInt(p.amount, 10) || 0), 0);
-  const splitValid =
-    showSplitPlayers &&
-    playerSplits.length > 0 &&
-    splitTotal === finishFinal &&
-    playerSplits.every((p, i) => {
-      const amt = parseInt(p.amount, 10) || 0;
-      if (p.method === 'credit') return !!p.customer_id && amt > 0;
-      return p.customer_id === '' || !playerSplits.some((q, j) => j < i && q.customer_id !== '' && q.customer_id === p.customer_id);
-    });
-  const splitCustomersUnique =
-    new Set(playerSplits.filter((p) => p.customer_id).map((p) => p.customer_id)).size ===
-    playerSplits.filter((p) => p.customer_id).length;
-  const canEndSession = showSplitPlayers ? splitValid : finishCashVal + finishCreditVal === finishFinal;
-
   function applyDiscount(value: string) {
     setFinishDiscount(value);
     const d = Math.max(0, Math.min(parseInt(value, 10) || 0, finishFrozenCost));
@@ -286,7 +271,17 @@ export function BilliardPage() {
   const finishCreditVal = parseInt(finishCredit, 10) || 0;
   const finishHasCustomer = !!finishCustomer;
   const finishCanCredit = finishHasCustomer;
-  const canEndSession = finishCashVal + finishCreditVal === finishFinal;
+  const splitTotal = playerSplits.reduce((s, p) => s + (parseInt(p.amount, 10) || 0), 0);
+  const splitValid =
+    showSplitPlayers &&
+    playerSplits.length > 0 &&
+    splitTotal === finishFinal &&
+    playerSplits.every((p, i) => {
+      const amt = parseInt(p.amount, 10) || 0;
+      if (p.method === 'credit') return !!p.customer_id && amt > 0;
+      return p.customer_id === '' || !playerSplits.some((q, j) => j < i && q.customer_id !== '' && q.customer_id === p.customer_id);
+    });
+  const canEndSession = showSplitPlayers ? splitValid : finishCashVal + finishCreditVal === finishFinal;
 
   function handleFinishCustomerChange(id: string) {
     setFinishCustomer(id);
