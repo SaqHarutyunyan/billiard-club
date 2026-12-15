@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Plus, CircleDot, Play, Square, Clock, Pencil, Trash2, User, Users, X, Banknote, CreditCard, SplitSquareHorizontal, Check, Percent } from 'lucide-react';
+import { Plus, CircleDot, Play, Square, Clock, Pencil, Trash2, User, X, Banknote, CreditCard, SplitSquareHorizontal, Check, Percent } from 'lucide-react';
+import { SplitPayersPanel, type PlayerSplit, isSplitValid, splitsPayload } from '@/components/SplitPayers';
 import { supabase } from '@/lib/supabase';
 import { useI18n } from '@/lib/i18n';
 import { useToast } from '@/lib/toast';
@@ -17,12 +18,6 @@ type ActiveSession = BilliardSession & {
 };
 
 type PayMethod = 'cash' | 'credit' | 'split';
-
-type PlayerSplit = {
-  customer_id: string;
-  amount: string;
-  method: 'cash' | 'credit';
-};
 
 export function BilliardPage() {
   const { t } = useI18n();
@@ -235,19 +230,6 @@ export function BilliardPage() {
     }
   }
 
-  function splitEqualShares() {
-    const n = playerSplits.length;
-    if (n === 0 || finishFinal <= 0) return;
-    const base = Math.floor(finishFinal / n);
-    const remainder = finishFinal - base * n;
-    setPlayerSplits(
-      playerSplits.map((p, i) => ({
-        ...p,
-        amount: String(i < remainder ? base + 1 : base),
-      }))
-    );
-  }
-
   function applyDiscount(value: string) {
     setFinishDiscount(value);
     const d = Math.max(0, Math.min(parseInt(value, 10) || 0, finishFrozenCost));
@@ -271,17 +253,9 @@ export function BilliardPage() {
   const finishCreditVal = parseInt(finishCredit, 10) || 0;
   const finishHasCustomer = !!finishCustomer;
   const finishCanCredit = finishHasCustomer;
-  const splitTotal = playerSplits.reduce((s, p) => s + (parseInt(p.amount, 10) || 0), 0);
-  const splitValid =
-    showSplitPlayers &&
-    playerSplits.length > 0 &&
-    splitTotal === finishFinal &&
-    playerSplits.every((p, i) => {
-      const amt = parseInt(p.amount, 10) || 0;
-      if (p.method === 'credit') return !!p.customer_id && amt > 0;
-      return p.customer_id === '' || !playerSplits.some((q, j) => j < i && q.customer_id !== '' && q.customer_id === p.customer_id);
-    });
-  const canEndSession = showSplitPlayers ? splitValid : finishCashVal + finishCreditVal === finishFinal;
+  const canEndSession = showSplitPlayers
+    ? isSplitValid(playerSplits, finishFinal)
+    : finishCashVal + finishCreditVal === finishFinal;
 
   function handleFinishCustomerChange(id: string) {
     setFinishCustomer(id);
@@ -297,13 +271,6 @@ export function BilliardPage() {
       return;
     }
     setFinishing(true);
-    const splitsPayload = showSplitPlayers
-      ? playerSplits.map((p) => ({
-          customer_id: p.method === 'credit' ? p.customer_id : p.customer_id || null,
-          cash_amount: p.method === 'cash' ? parseInt(p.amount, 10) || 0 : 0,
-          credit_amount: p.method === 'credit' ? parseInt(p.amount, 10) || 0 : 0,
-        }))
-      : null;
     const { error } = await supabase.rpc('finish_session', {
       p_session_id: finishTarget.id,
       p_total_cost: finishFrozenCost,
@@ -313,7 +280,7 @@ export function BilliardPage() {
       p_payable_total: finishFinal,
       p_customer_id: finishCustomer || null,
       p_discount: finishDiscountVal,
-      p_splits: splitsPayload,
+      p_splits: showSplitPlayers ? splitsPayload(playerSplits) : null,
     });
     setFinishing(false);
     if (error) {
@@ -731,135 +698,19 @@ export function BilliardPage() {
             </div>
 
             {/* Split between players */}
-            <div>
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !showSplitPlayers;
-                  setShowSplitPlayers(next);
-                  if (next) {
-                    setShowDiscount(false);
-                    applyDiscount('0');
-                    setPlayerSplits((prev) => {
-                      if (prev.length > 0) return prev;
-                      const base = Math.floor(finishFinal / 2);
-                      const rem = finishFinal - base * 2;
-                      return [
-                        { customer_id: '', amount: String(base + rem), method: 'cash' as const },
-                        { customer_id: '', amount: String(base), method: 'cash' as const },
-                      ];
-                    });
-                  }
-                }}
-                className={`flex w-full items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium transition-colors ${
-                  showSplitPlayers
-                    ? 'border-blue-500 bg-blue-50 text-blue-600 dark:bg-blue-500/10'
-                    : 'border-slate-200 text-slate-500 hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:hover:border-blue-500/40'
-                }`}
-              >
-                <Users className="h-4 w-4" />
-                {t('bill.splitPlayers')}
-              </button>
-
-              {showSplitPlayers && (
-                <div className="mt-3 space-y-2">
-                  {playerSplits.map((p, idx) => {
-                    const dup =
-                      p.customer_id !== '' &&
-                      playerSplits.some((q, j) => j !== idx && q.customer_id === p.customer_id);
-                    return (
-                      <div key={idx} className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800">
-                        <div className="flex items-center gap-2">
-                          <span className="w-12 shrink-0 text-xs font-medium text-slate-500">#{idx + 1}</span>
-                          <div className="min-w-0 flex-1">
-                            <CustomerSelect
-                              value={p.customer_id}
-                              onChange={(id) =>
-                                setPlayerSplits(playerSplits.map((q, j) => (j === idx ? { ...q, customer_id: id } : q)))
-                              }
-                              allowWalkIn={p.method === 'cash'}
-                              walkInLabel={t('bill.walkinPlayer')}
-                              label=""
-                            />
-                          </div>
-                          <button
-                            className="btn-ghost p-1 text-rose-500"
-                            disabled={playerSplits.length <= 2}
-                            onClick={() => setPlayerSplits(playerSplits.filter((_, j) => j !== idx))}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
-                        <div className="mt-2 flex items-center gap-2">
-                          <div className="grid flex-1 grid-cols-2 gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setPlayerSplits(playerSplits.map((q, j) => (j === idx ? { ...q, method: 'cash' as const } : q)))}
-                              className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
-                                p.method === 'cash'
-                                  ? 'border-emerald-500 bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10'
-                                  : 'border-slate-200 text-slate-500 dark:border-slate-700'
-                              }`}
-                            >
-                              {t('sale.cash')}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setPlayerSplits(playerSplits.map((q, j) => (j === idx ? { ...q, method: 'credit' as const } : q)))}
-                              className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
-                                p.method === 'credit'
-                                  ? 'border-amber-500 bg-amber-50 text-amber-600 dark:bg-amber-500/10'
-                                  : 'border-slate-200 text-slate-500 dark:border-slate-700'
-                              }`}
-                            >
-                              {t('sale.credit')}
-                            </button>
-                          </div>
-                          <input
-                            type="number"
-                            min={0}
-                            className="input w-28 text-right font-mono"
-                            value={p.amount}
-                            onChange={(e) =>
-                              setPlayerSplits(playerSplits.map((q, j) => (j === idx ? { ...q, amount: e.target.value } : q)))
-                            }
-                          />
-                        </div>
-                        {p.method === 'credit' && !p.customer_id && (
-                          <p className="mt-2 text-xs text-amber-500">{t('bill.creditNeedsCustomer')}</p>
-                        )}
-                        {dup && <p className="mt-2 text-xs text-rose-500">{t('bill.customerTwice')}</p>
-                        }
-                      </div>
-                    );
-                  })}
-
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      className="btn-secondary"
-                      disabled={playerSplits.length >= 8}
-                      onClick={() =>
-                        setPlayerSplits([...playerSplits, { customer_id: '', amount: '0', method: 'cash' as const }])
-                      }
-                    >
-                      <Plus className="h-4 w-4" />
-                      {t('bill.addPlayer')}
-                    </button>
-                    <button className="btn-secondary" onClick={splitEqualShares}>
-                      <SplitSquareHorizontal className="h-4 w-4" />
-                      {t('bill.splitEqual')}
-                    </button>
-                  </div>
-
-                  <div className="flex items-center justify-between rounded-xl bg-slate-50 p-3 dark:bg-slate-800">
-                    <span className="text-sm text-slate-500">{t('bill.splitTotal')}</span>
-                    <span className={`font-mono text-sm font-semibold ${splitTotal === finishFinal ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'}`}>
-                      {formatMoney(splitTotal)} / {formatMoney(finishFinal)}
-                    </span>
-                  </div>
-                </div>
-              )}
-            </div>
+            <SplitPayersPanel
+              open={showSplitPlayers}
+              onOpenChange={(next) => {
+                setShowSplitPlayers(next);
+                if (next) {
+                  setShowDiscount(false);
+                  applyDiscount('0');
+                }
+              }}
+              total={finishFinal}
+              splits={playerSplits}
+              onChange={setPlayerSplits}
+            />
 
             {/* Split payment inputs */}
             {finishPayMethod === 'split' && (

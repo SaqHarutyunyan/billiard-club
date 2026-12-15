@@ -9,6 +9,15 @@ import { roundSessionCost } from '@/lib/rounding';
 import type { Product, BilliardTable, BilliardSession } from '@/types/db';
 import { LoadingState } from '@/components/States';
 import { CustomerSelect } from '@/components/CustomerSelect';
+import { SplitPayersPanel, type PlayerSplit, isSplitValid, splitsPayload } from '@/components/SplitPayers';
+
+function splitCashTotal(splits: PlayerSplit[]): number {
+  return splits.reduce((s, p) => (p.method === 'cash' ? s + (parseInt(p.amount, 10) || 0) : s), 0);
+}
+
+function splitCreditTotal(splits: PlayerSplit[]): number {
+  return splits.reduce((s, p) => (p.method === 'credit' ? s + (parseInt(p.amount, 10) || 0) : s), 0);
+}
 
 type CartItem = {
   product_id: string | null;
@@ -37,6 +46,8 @@ export function NewSalePage() {
   const [creditAmount, setCreditAmount] = useState('');
   const [note, setNote] = useState('');
   const [productSearch, setProductSearch] = useState('');
+  const [showSplitPlayers, setShowSplitPlayers] = useState(false);
+  const [playerSplits, setPlayerSplits] = useState<PlayerSplit[]>([]);
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
@@ -189,7 +200,9 @@ export function NewSalePage() {
 
   const cashVal = parseInt(cashAmount, 10) || 0;
   const creditVal = parseInt(creditAmount, 10) || 0;
-  const paymentValid = cashVal + creditVal === total && total > 0;
+  const paymentValid = showSplitPlayers
+    ? isSplitValid(playerSplits, total)
+    : cashVal + creditVal === total && total > 0;
 
   // Get the linked session ID from cart (if any billiard item has a session)
   const linkedSessionId = useMemo(() => {
@@ -219,10 +232,12 @@ export function NewSalePage() {
       p_items: itemsJson,
       p_customer_id: customerId || null,
       p_session_id: linkedSessionId || null,
-      p_cash_amount: cashVal,
-      p_credit_amount: creditVal,
+      p_cash_amount: showSplitPlayers ? 0 : cashVal,
+      p_credit_amount: showSplitPlayers ? 0 : creditVal,
       p_note: note || null,
       p_payable_total: total,
+      p_discount: 0,
+      p_splits: showSplitPlayers ? splitsPayload(playerSplits) : null,
     });
     setSaving(false);
     if (error) {
@@ -380,6 +395,7 @@ export function NewSalePage() {
           {cart.length > 0 && (
             <div className="card p-5">
               <h3 className="section-title mb-3">{t('sale.payment')}</h3>
+              {!showSplitPlayers && (
               <div className="mb-4 grid grid-cols-3 gap-2">
                 <button
                   onClick={() => setPay('cash')}
@@ -416,6 +432,20 @@ export function NewSalePage() {
                 </button>
               </div>
 
+              )}
+
+              <SplitPayersPanel
+                open={showSplitPlayers}
+                onOpenChange={(next) => setShowSplitPlayers(next)}
+                total={total}
+                splits={playerSplits}
+                onChange={setPlayerSplits}
+              />
+
+              {showSplitPlayers ? (
+                <div className="mt-4" />
+              ) : (
+              <>
               {payMethod === 'split' && (
                 <div className="mb-4 grid grid-cols-2 gap-3">
                   <div>
@@ -443,6 +473,8 @@ export function NewSalePage() {
                   {t('sale.fullCredit')} — {t('sale.customer')}
                 </p>
               )}
+              </>
+              )}
 
               <div className="mb-4">
                 <label className="label">{t('common.notes')}</label>
@@ -451,8 +483,8 @@ export function NewSalePage() {
 
               <div className="mb-4 flex items-center justify-between rounded-xl bg-slate-50 p-3 dark:bg-slate-800">
                 <div className="text-sm">
-                  <p className="text-slate-500">{t('sale.cash')}: <span className="font-mono font-medium text-emerald-600">{formatMoney(cashVal)}</span></p>
-                  <p className="text-slate-500">{t('sale.credit')}: <span className="font-mono font-medium text-amber-600">{formatMoney(creditVal)}</span></p>
+                  <p className="text-slate-500">{t('sale.cash')}: <span className="font-mono font-medium text-emerald-600">{formatMoney(showSplitPlayers ? splitCashTotal(playerSplits) : cashVal)}</span></p>
+                  <p className="text-slate-500">{t('sale.credit')}: <span className="font-mono font-medium text-amber-600">{formatMoney(showSplitPlayers ? splitCreditTotal(playerSplits) : creditVal)}</span></p>
                 </div>
                 <span className={`text-xs font-medium ${paymentValid ? 'text-emerald-600' : 'text-rose-500'}`}>
                   {paymentValid ? '✓' : '✗'}
